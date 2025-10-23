@@ -1,0 +1,12 @@
+exoplanet_venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints
+.vscode/
+.env
+.idea/
+node_modules/
+dist/
+build/
+*.log
+.github/

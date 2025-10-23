@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Real-time Exoplanet Detection</title>
+    <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        #lightcurve {
+            width: 100%;
+            height: 600px;
+        }
+        .controls {
+            margin: 20px 0;
+        }
+        .status {
+            margin: 10px 0;
+            padding: 10px;
+            border-radius: 4px;
+        }
+        .status.active {
+            background-color: #d4edda;
+            color: #155724;
+        }
+        .status.error {
+            background-color: #f8d7da;
+            color: #721c24;
+        }
+    </style>
+</head>
+<body>
+    <h1>Real-time Exoplanet Detection</h1>
+    <div class="controls">
+        <label for="target-id">Target ID:</label>
+        <input type="text" id="target-id" value="KIC 8462852" />
+        <button onclick="startMonitoring()">Start Monitoring</button>
+        <button onclick="stopMonitoring()">Stop Monitoring</button>
+    </div>
+    <div id="status" class="status"></div>
+    <div id="lightcurve"></div>
+
+    <script>
+        let eventSource = null;
+        let plotData = {
+            time: [],
+            flux: [],
+            transits: []
+        };
+
+        function updatePlot(data) {
+            const trace = {
+                x: data.time,
+                y: data.flux,
+                type: 'scatter',
+                mode: 'lines',
+                name: 'Light Curve'
+            };
+
+            const transitMarkers = {
+                x: data.transits.map(t => t.time),
+                y: new Array(data.transits.length).fill(Math.min(...data.flux)),
+                type: 'scatter',
+                mode: 'markers',
+                marker: {
+                    size: 10,
+                    color: 'red'
+                },
+                name: 'Transit Events'
+            };
+
+            const layout = {
+                title: `Light Curve for ${data.target_id}`,
+                xaxis: { title: 'Time (days)' },
+                yaxis: { title: 'Normalized Flux' },
+                showlegend: true
+            };
+
+            Plotly.newPlot('lightcurve', [trace, transitMarkers], layout);
+        }
+
+        function startMonitoring() {
+            const targetId = document.getElementById('target-id').value;
+            const statusDiv = document.getElementById('status');
+
+            // First fetch initial light curve
+            fetch(`/fetch-lightcurve?target_id=${targetId}`)
+                .then(response => response.json())
+                .then(data => {
+                    plotData = data;
+                    updatePlot(data);
+                    
+                    // Then start streaming updates
+                    eventSource = new EventSource(`/stream-detections?target_id=${targetId}`);
+                    
+                    eventSource.onmessage = function(event) {
+                        const data = JSON.parse(event.data);
+                        plotData.transits = data.transits;
+                        updatePlot(plotData);
+                        
+                        statusDiv.textContent = `Latest prediction: ${
+                            data.prediction > 0.5 ? 'Exoplanet detected!' : 'No exoplanet detected'
+                        } (${(data.prediction * 100).toFixed(1)}% confidence)`;
+                        statusDiv.className = 'status active';
+                    };
+
+                    eventSource.onerror = function(error) {
+                        console.error('EventSource error:', error);
+                        statusDiv.textContent = 'Error: Connection lost';
+                        statusDiv.className = 'status error';
+                        eventSource.close();
+                    };
+                })
+                .catch(error => {
+                    statusDiv.textContent = `Error: ${error.message}`;
+                    statusDiv.className = 'status error';
+                });
+        }
+
+        function stopMonitoring() {
+            if (eventSource) {
+                eventSource.close();
+                const statusDiv = document.getElementById('status');
+                statusDiv.textContent = 'Monitoring stopped';
+                statusDiv.className = 'status';
+            }
+        }
+    </script>
+</body>
+</html>
