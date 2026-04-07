@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { startTransition, useState } from 'react';
 import DataAnalysis from './components/DataAnalysis';
 import DataVisualization from './components/DataVisualization';
 import { AnalysisResult } from './services/api';
@@ -7,26 +7,42 @@ function App() {
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
 
   const handleAnalysisComplete = (result: AnalysisResult) => {
-    setAnalysisResult(result);
+    startTransition(() => {
+      setAnalysisResult(result);
+    });
   };
 
   return (
-    <div className="min-h-screen bg-gray-900 text-white">
-      <header className="bg-gray-800 py-4">
-        <div className="container mx-auto px-4">
-          <h1 className="text-2xl font-bold">Exoplanet Detection</h1>
+    <div className="app-shell">
+      <div className="app-backdrop" />
+      <header className="hero">
+        <div className="hero-copy">
+          <p className="eyebrow">Kepler candidate intelligence</p>
+          <h1>Hunting for exoplanets with a cleaner, sharper workflow.</h1>
+          <p className="hero-text">
+            Explore curated candidate data, generate transit visualizations, and score likely exoplanet
+            detections from one focused surface.
+          </p>
+        </div>
+        <div className="hero-metrics" aria-label="Project highlights">
+          <div>
+            <span>Mode</span>
+            <strong>Interactive analysis</strong>
+          </div>
+          <div>
+            <span>Primary dataset</span>
+            <strong>Kepler KOI catalog</strong>
+          </div>
+          <div>
+            <span>Backend</span>
+            <strong>FastAPI + TensorFlow</strong>
+          </div>
         </div>
       </header>
-      <main className="container mx-auto px-4 py-8">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <DataAnalysis onAnalysisComplete={handleAnalysisComplete} />
-          <DataVisualization data={analysisResult?.data} />
-        </div>
-        {analysisResult?.message && (
-          <div className="mt-4 p-4 bg-blue-500 bg-opacity-20 rounded-lg">
-            <p className="text-blue-200">{analysisResult.message}</p>
-          </div>
-        )}
+
+      <main className="workspace">
+        <DataAnalysis onAnalysisComplete={handleAnalysisComplete} />
+        <DataVisualization result={analysisResult} />
       </main>
     </div>
   );

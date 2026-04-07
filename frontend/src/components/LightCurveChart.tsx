@@ -10,6 +10,7 @@ import {
   Legend
 } from 'chart.js';
 import { Line } from 'react-chartjs-2';
+import { LightCurveData } from '../services/api';
 
 ChartJS.register(
   CategoryScale,
@@ -22,20 +23,22 @@ ChartJS.register(
 );
 
 interface LightCurveChartProps {
-  data?: any; // Update this type based on your actual data structure
+  data: LightCurveData;
 }
 
 const LightCurveChart: React.FC<LightCurveChartProps> = ({ data }) => {
-  if (!data) return null;
-
   const chartData = {
-    labels: Array.isArray(data.time) ? data.time : [],
+    labels: data.time,
     datasets: [
       {
-        label: 'Light Curve',
-        data: Array.isArray(data.flux) ? data.flux : [],
-        borderColor: 'rgb(75, 192, 192)',
-        backgroundColor: 'rgba(75, 192, 192, 0.5)',
+        label: `${data.source.toUpperCase()} light curve`,
+        data: data.flux,
+        borderColor: '#79f2c0',
+        backgroundColor: 'rgba(121, 242, 192, 0.18)',
+        pointRadius: 0,
+        borderWidth: 2,
+        tension: 0.28,
+        fill: true,
       }
     ],
   };
@@ -45,35 +48,48 @@ const LightCurveChart: React.FC<LightCurveChartProps> = ({ data }) => {
     plugins: {
       legend: {
         position: 'top' as const,
+        labels: {
+          color: '#d9f2ff',
+        },
       },
       title: {
         display: true,
-        text: 'Light Curve Analysis',
-        color: 'white',
+        text: 'Transit Light Curve Reconstruction',
+        color: '#f6fbff',
       },
     },
     scales: {
       x: {
+        title: {
+          display: true,
+          text: 'Time (days)',
+          color: '#8fb3c9',
+        },
         grid: {
-          color: 'rgba(255, 255, 255, 0.1)',
+          color: 'rgba(143, 179, 201, 0.16)',
         },
         ticks: {
-          color: 'white',
+          color: '#b9d3e3',
         },
       },
       y: {
+        title: {
+          display: true,
+          text: 'Normalized flux',
+          color: '#8fb3c9',
+        },
         grid: {
-          color: 'rgba(255, 255, 255, 0.1)',
+          color: 'rgba(143, 179, 201, 0.16)',
         },
         ticks: {
-          color: 'white',
+          color: '#b9d3e3',
         },
       },
     },
   };
 
   return (
-    <div className="w-full h-full">
+    <div className="chart-frame">
       <Line options={options} data={chartData} />
     </div>
   );

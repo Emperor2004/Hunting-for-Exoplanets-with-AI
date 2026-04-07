@@ -1,119 +1,134 @@
-"""
-Advanced model architectures for exoplanet detection using transfer learning.
-"""
-from typing import Dict, Any, Optional, Tuple
-import tensorflow as tf
-from tensorflow.keras import layers, models, applications
-import mlflow
-import mlflow.keras
+"""Canonical model utilities for training, tuning, and inference."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+import tensorflow as tf
+from tensorflow.keras import layers
+
+try:
+    import mlflow
+    import mlflow.keras
+except Exception:  # pragma: no cover - optional dependency at runtime
+    mlflow = None
 
 
-def create_transformer_block(inputs: tf.Tensor, head_size: int, num_heads: int, ff_dim: int, dropout: float = 0) -> tf.Tensor:
-    """
-    Create a Transformer block.
-    
-    Args:
-        inputs: Input tensor
-        head_size: Size of attention head
-        num_heads: Number of attention heads
-        ff_dim: Feed-forward dimension
-        dropout: Dropout rate
-        
-    Returns:
-        Output tensor
-    """
-    # Multi-head self attention
-    attention_output = layers.MultiHeadAttention(
-        num_heads=num_heads,
-        key_dim=head_size,
-        dropout=dropout
-    )(inputs, inputs)
-    
-    # Add & normalize
-    x = layers.LayerNormalization(epsilon=1e-6)(inputs + attention_output)
-    
-    # Feed-forward network
-    ffn_output = layers.Dense(ff_dim, activation='relu')(x)
-    ffn_output = layers.Dense(inputs.shape[-1])(ffn_output)
-    
-    # Add & normalize
-    return layers.LayerNormalization(epsilon=1e-6)(x + ffn_output)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+MODEL_ARTIFACT_DIR = PROJECT_ROOT / "models"
+MODEL_ARTIFACT_DIR.mkdir(exist_ok=True)
 
 
-def create_model(input_shape: tuple, model_type: str = 'transformer') -> tf.keras.Model:
-    """
-    Create an advanced model using transfer learning and modern architectures.
-    
-    Args:
-        input_shape: Shape of the input data
-        model_type: Type of model architecture ('transformer' or 'resnet')
-        
-    Returns:
-        Compiled Keras model
-    """
-    if model_type == 'transformer':
-        # Transformer-based model
-        inputs = layers.Input(shape=input_shape)
-        
-        # Expand dimensions for CNN processing
-        x = layers.Reshape((input_shape[0], input_shape[1]))(inputs)
-        
-        # Initial convolution to extract features
-        x = layers.Conv1D(128, 3, padding='same')(x)
-        x = layers.BatchNormalization()(x)
-        x = layers.Activation('relu')(x)
-        
-        # Transformer blocks
-        for _ in range(4):
-            x = create_transformer_block(x, head_size=32, num_heads=4, ff_dim=128, dropout=0.1)
-        
-        # Global pooling and final layers
-        x = layers.GlobalAveragePooling1D()(x)
-        x = layers.Dense(64, activation='relu')(x)
-        x = layers.Dropout(0.2)(x)
-        outputs = layers.Dense(1, activation='sigmoid')(x)
-        
-        model = tf.keras.Model(inputs=inputs, outputs=outputs)
-        
-    elif model_type == 'resnet':
-        # ResNet-based model with transfer learning
-        base_model = applications.ResNet50V2(
-            include_top=False,
-            weights='imagenet',
-            input_shape=(input_shape[0], input_shape[1], 1)
-        )
-        
-        # Freeze base model
-        base_model.trainable = False
-        
-        # Create new model
-        inputs = layers.Input(shape=input_shape)
-        x = layers.Reshape((input_shape[0], input_shape[1], 1))(inputs)
-        x = base_model(x)
-        x = layers.GlobalAveragePooling2D()(x)
-        x = layers.Dense(128, activation='relu')(x)
-        x = layers.Dropout(0.5)(x)
-        outputs = layers.Dense(1, activation='sigmoid')(x)
-        
-        model = tf.keras.Model(inputs=inputs, outputs=outputs)
-    
-    else:
-        raise ValueError(f"Unknown model type: {model_type}")
-    
-    # Compile model
+@dataclass(frozen=True)
+class ModelConfig:
+    """Model hyperparameters for autotuning."""
+
+    filters: Tuple[int, int] = (64, 128)
+    kernel_size: int = 3
+    dense_units: int = 128
+    dropout_rate: float = 0.3
+    learning_rate: float = 1e-3
+    batch_size: int = 32
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "filters": list(self.filters),
+            "kernel_size": self.kernel_size,
+            "dense_units": self.dense_units,
+            "dropout_rate": self.dropout_rate,
+            "learning_rate": self.learning_rate,
+            "batch_size": self.batch_size,
+        }
+
+
+def create_cnn_model(
+    input_shape: tuple[int, ...],
+    config: Optional[ModelConfig] = None,
+) -> tf.keras.Model:
+    """Create a batch-normalized 1D CNN suited to engineered light-curve features."""
+
+    config = config or ModelConfig()
+
+    inputs = layers.Input(shape=input_shape)
+    x = inputs
+    for index, filters in enumerate(config.filters):
+        x = layers.Conv1D(filters, config.kernel_size, padding="same", use_bias=False)(x)
+        x = layers.BatchNormalization(name=f"bn_conv_{index + 1}")(x)
+        x = layers.Activation("relu")(x)
+        x = layers.Conv1D(filters, config.kernel_size, padding="same", use_bias=False)(x)
+        x = layers.BatchNormalization(name=f"bn_refine_{index + 1}")(x)
+        x = layers.Activation("relu")(x)
+        x = layers.MaxPooling1D(pool_size=2, padding="same")(x)
+        x = layers.Dropout(config.dropout_rate * 0.5)(x)
+
+    x = layers.GlobalAveragePooling1D()(x)
+    x = layers.Dense(config.dense_units, use_bias=False)(x)
+    x = layers.BatchNormalization(name="bn_dense")(x)
+    x = layers.Activation("relu")(x)
+    x = layers.Dropout(config.dropout_rate)(x)
+    outputs = layers.Dense(1, activation="sigmoid")(x)
+
+    model = tf.keras.Model(inputs=inputs, outputs=outputs, name="exoplanet_cnn")
     model.compile(
-        optimizer=tf.keras.optimizers.Adam(learning_rate=1e-4),
-        loss='binary_crossentropy',
+        optimizer=tf.keras.optimizers.Adam(learning_rate=config.learning_rate),
+        loss="binary_crossentropy",
         metrics=[
-            'accuracy',
-            tf.keras.metrics.AUC(name='auc'),
-            tf.keras.metrics.Precision(name='precision'),
-            tf.keras.metrics.Recall(name='recall')
-        ]
+            "accuracy",
+            tf.keras.metrics.AUC(name="auc"),
+            tf.keras.metrics.Precision(name="precision"),
+            tf.keras.metrics.Recall(name="recall"),
+        ],
     )
-    
     return model
+
+
+def create_model(
+    input_shape: tuple[int, ...],
+    model_type: str = "cnn",
+    config: Optional[ModelConfig] = None,
+) -> tf.keras.Model:
+    """Create the canonical project model."""
+
+    if model_type != "cnn":
+        raise ValueError(f"Unsupported model type '{model_type}'. Use 'cnn'.")
+    return create_cnn_model(input_shape, config=config)
+
+
+def generate_candidate_configs(
+    seed: int = 42,
+    max_candidates: int = 6,
+) -> List[ModelConfig]:
+    """Create a bounded hyperparameter search space for self-tuning."""
+
+    base_configs = [
+        ModelConfig(filters=(64, 128), kernel_size=3, dense_units=128, dropout_rate=0.30, learning_rate=1e-3, batch_size=32),
+        ModelConfig(filters=(64, 128), kernel_size=5, dense_units=128, dropout_rate=0.35, learning_rate=7e-4, batch_size=32),
+        ModelConfig(filters=(96, 160), kernel_size=3, dense_units=160, dropout_rate=0.30, learning_rate=5e-4, batch_size=32),
+        ModelConfig(filters=(96, 192), kernel_size=5, dense_units=192, dropout_rate=0.35, learning_rate=3e-4, batch_size=48),
+    ]
+
+    rng = np.random.default_rng(seed)
+    while len(base_configs) < max_candidates:
+        filters = (
+            int(rng.choice([64, 80, 96])),
+            int(rng.choice([128, 160, 192])),
+        )
+        config = ModelConfig(
+            filters=filters,
+            kernel_size=int(rng.choice([3, 5])),
+            dense_units=int(rng.choice([96, 128, 160, 192])),
+            dropout_rate=float(rng.choice([0.25, 0.30, 0.35, 0.40])),
+            learning_rate=float(rng.choice([1e-3, 7e-4, 5e-4, 3e-4])),
+            batch_size=int(rng.choice([32, 48, 64])),
+        )
+        if config not in base_configs:
+            base_configs.append(config)
+
+    return base_configs[:max_candidates]
 
 
 def train_model(
@@ -140,59 +155,64 @@ def train_model(
     Returns:
         Tuple of (training history, model artifact path)
     """
-    # Set up MLflow tracking
-    if experiment_name:
-        mlflow.set_experiment(experiment_name)
-    
-    # Generate unique model name
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    model_name = f"exoplanet_model_{timestamp}"
-    
-    with mlflow.start_run():
-        # Log parameters
-        mlflow.log_params(params)
-        
-        # Create callbacks
-        callbacks = [
-            tf.keras.callbacks.EarlyStopping(
-                monitor='val_loss',
-                patience=params.get('patience', 10),
-                restore_best_weights=True
-            ),
+    checkpoint_path = Path(params.get("output_path") or (MODEL_ARTIFACT_DIR / f"exoplanet-model-{timestamp}.keras"))
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+
+    epochs = params.get("epochs", 150)
+    min_epochs = params.get("min_epochs", 100)
+    patience = params.get("patience", 20)
+
+    callbacks = [
+        tf.keras.callbacks.EarlyStopping(
+            monitor="val_loss",
+            patience=patience,
+            restore_best_weights=True,
+            start_from_epoch=min_epochs,
+        ),
+        tf.keras.callbacks.ReduceLROnPlateau(
+            monitor="val_loss",
+            factor=0.5,
+            patience=5,
+            min_lr=1e-6,
+        ),
+    ]
+
+    if params.get("save_checkpoint", True):
+        callbacks.insert(
+            1,
             tf.keras.callbacks.ModelCheckpoint(
-                filepath=f'../models/{model_name}.h5',
-                monitor='val_loss',
-                save_best_only=True
+                filepath=str(checkpoint_path),
+                monitor="val_loss",
+                save_best_only=True,
             ),
-            tf.keras.callbacks.ReduceLROnPlateau(
-                monitor='val_loss',
-                factor=0.5,
-                patience=5,
-                min_lr=1e-6
-            )
-        ]
-        
-        # Train model
-        history = model.fit(
-            X_train, y_train,
-            validation_data=(X_val, y_val),
-            epochs=params.get('epochs', 100),
-            batch_size=params.get('batch_size', 32),
-            callbacks=callbacks
         )
-        
-        # Log metrics
-        for metric in ['loss', 'accuracy', 'auc', 'precision', 'recall']:
-            mlflow.log_metric(f'final_{metric}', history.history[metric][-1])
-            mlflow.log_metric(f'final_val_{metric}', history.history[f'val_{metric}'][-1])
-        
-        # Save model
-        mlflow.keras.log_model(model, model_name)
-        
-        return history, f'../models/{model_name}.h5'
+
+    history = model.fit(
+        X_train,
+        y_train,
+        validation_data=(X_val, y_val),
+        epochs=epochs,
+        batch_size=params.get("batch_size", 32),
+        callbacks=callbacks,
+        verbose=params.get("verbose", 1),
+    )
+
+    if mlflow is not None and params.get("use_mlflow", False):
+        if experiment_name:
+            mlflow.set_experiment(experiment_name)
+        with mlflow.start_run(run_name=params.get("run_name")):
+            mlflow.log_params(params)
+            for metric_name, values in history.history.items():
+                if values:
+                    mlflow.log_metric(f"final_{metric_name}", float(values[-1]))
+            if params.get("save_checkpoint", True) and checkpoint_path.exists():
+                mlflow.log_artifact(str(checkpoint_path))
+
+    return history, str(checkpoint_path)
 
 
-def load_model(model_path: str) -> tf.keras.Model:
+def load_model(model_path: str | Path) -> tf.keras.Model:
     """
     Load a saved model.
     
@@ -202,4 +222,4 @@ def load_model(model_path: str) -> tf.keras.Model:
     Returns:
         Loaded Keras model
     """
-    return tf.keras.models.load_model(model_path)
+    return tf.keras.models.load_model(str(model_path))

@@ -10,6 +10,8 @@ import plotly.graph_objects as go
 import plotly.express as px
 from plotly.subplots import make_subplots
 
+from src.utils.evaluation import evaluate_predictions
+
 
 def plot_training_history(history: Dict[str, list], save_path: Optional[str] = None) -> None:
     """

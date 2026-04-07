@@ -10,3 +10,8 @@ dist/
 build/
 *.log
 .github/
+mlruns/
+models/*.keras
+models/training-history.html
+backend-stdout.log
+backend-stderr.log

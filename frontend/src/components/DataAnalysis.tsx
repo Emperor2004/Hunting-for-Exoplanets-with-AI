@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import api, { AnalysisParams, AnalysisResult, Dataset, APIError } from '../services/api';
+import React, { useEffect, useState } from 'react';
+import api, { APIError, AnalysisParams, AnalysisResult, Dataset, HealthResponse } from '../services/api';
 
 interface DataAnalysisProps {
   onAnalysisComplete?: (result: AnalysisResult) => void;
@@ -9,6 +9,7 @@ const DataAnalysis: React.FC<DataAnalysisProps> = ({ onAnalysisComplete }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [health, setHealth] = useState<HealthResponse | null>(null);
   const [params, setParams] = useState<AnalysisParams>({
     dataSource: 'kepler',
     transitDuration: undefined,
@@ -18,10 +19,14 @@ const DataAnalysis: React.FC<DataAnalysisProps> = ({ onAnalysisComplete }) => {
   useEffect(() => {
     const fetchDatasets = async () => {
       try {
-        const availableDatasets = await api.getDatasets();
+        const [availableDatasets, healthResponse] = await Promise.all([
+          api.getDatasets(),
+          api.healthCheck(),
+        ]);
         setDatasets(availableDatasets);
+        setHealth(healthResponse);
         if (availableDatasets.length > 0) {
-          setParams(prev => ({ ...prev, dataSource: availableDatasets[0].id as 'kepler' | 'tess' }));
+          setParams((prev) => ({ ...prev, dataSource: availableDatasets[0].id }));
         }
       } catch (err) {
         const apiError = err as APIError;
@@ -49,76 +54,112 @@ const DataAnalysis: React.FC<DataAnalysisProps> = ({ onAnalysisComplete }) => {
   };
 
   return (
-    <div className="bg-gray-800 rounded-lg p-6">
-      <h2 className="text-xl font-semibold mb-4">Data Analysis Panel</h2>
-      <div className="space-y-4">
+    <section className="analysis-panel">
+      <div className="section-heading">
+        <p className="eyebrow">Control room</p>
+        <h2>Run a focused candidate analysis.</h2>
+        <p>
+          Choose a catalog, tune a narrow search window, and generate a transit profile that stays tied
+          to real mission metadata.
+        </p>
+      </div>
+
+      <div className="status-strip">
         <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">
-            Select Data Source
-          </label>
+          <span>API status</span>
+          <strong>{health?.status ?? 'Checking...'}</strong>
+        </div>
+        <div>
+          <span>Model</span>
+          <strong>{health?.model_loaded ? 'Loaded' : 'Heuristic mode'}</strong>
+        </div>
+        <div>
+          <span>Catalogs</span>
+          <strong>{datasets.length}</strong>
+        </div>
+      </div>
+
+      <div className="control-grid">
+        <label className="field">
+          <span>Select dataset</span>
           <select
             value={params.dataSource}
             onChange={(e) => setParams({ ...params, dataSource: e.target.value as 'kepler' | 'tess' })}
             disabled={loading}
-            className="w-full bg-gray-700 border border-gray-600 rounded-md px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+            className="field-input"
           >
-            {datasets.map(dataset => (
+            {datasets.map((dataset) => (
               <option key={dataset.id} value={dataset.id}>
                 {dataset.name}
               </option>
             ))}
           </select>
           {datasets.length > 0 && (
-            <p className="mt-1 text-sm text-gray-400">
-              {datasets.find(d => d.id === params.dataSource)?.description}
-            </p>
+            <small>{datasets.find((d) => d.id === params.dataSource)?.description}</small>
           )}
-        </div>
-        <div>
-          <label className="block text-sm font-medium text-gray-300 mb-2">
-            Analysis Parameters
-          </label>
-          <div className="grid grid-cols-2 gap-4">
-            <input
-              type="number"
-              placeholder="Transit Duration"
-              value={params.transitDuration || ''}
-              onChange={(e) => setParams({ ...params, transitDuration: Number(e.target.value) })}
-              disabled={loading}
-              className="bg-gray-700 border border-gray-600 rounded-md px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
-            />
-            <input
-              type="number"
-              placeholder="Period Range"
-              value={params.periodRange || ''}
-              onChange={(e) => setParams({ ...params, periodRange: Number(e.target.value) })}
-              disabled={loading}
-              className="bg-gray-700 border border-gray-600 rounded-md px-3 py-2 text-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
-            />
-          </div>
-        </div>
-        {error && (
-          <div className="bg-red-900 bg-opacity-50 border border-red-700 rounded-md p-3">
-            <p className="text-red-200 text-sm">{error}</p>
-          </div>
-        )}
-        <button
-          onClick={handleAnalyze}
-          disabled={loading}
-          className={`w-full ${
-            loading ? 'bg-blue-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'
-          } text-white font-medium py-2 px-4 rounded-md transition-colors flex items-center justify-center space-x-2`}
-        >
-          {loading && (
-            <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
-            </svg>
-          )}
-          <span>{loading ? 'Analyzing...' : 'Run Analysis'}</span>
-        </button>
+        </label>
+
+        <label className="field">
+          <span>Transit duration (hours)</span>
+          <input
+            type="number"
+            min="0"
+            step="0.1"
+            placeholder="e.g. 6.5"
+            value={params.transitDuration || ''}
+            onChange={(e) =>
+              setParams({
+                ...params,
+                transitDuration: e.target.value ? Number(e.target.value) : undefined,
+              })
+            }
+            disabled={loading}
+            className="field-input"
+          />
+          <small>Leave blank to use the strongest match from the selected catalog.</small>
+        </label>
+
+        <label className="field">
+          <span>Maximum orbital period (days)</span>
+          <input
+            type="number"
+            min="0"
+            step="0.1"
+            placeholder="e.g. 12"
+            value={params.periodRange || ''}
+            onChange={(e) =>
+              setParams({
+                ...params,
+                periodRange: e.target.value ? Number(e.target.value) : undefined,
+              })
+            }
+            disabled={loading}
+            className="field-input"
+          />
+          <small>Useful for surfacing shorter-period candidates with clearer repeated transits.</small>
+        </label>
       </div>
-    </div>
+
+      <div className="dataset-grid">
+        {datasets.map((dataset) => (
+          <article key={dataset.id} className={`dataset-blade ${dataset.id === params.dataSource ? 'active' : ''}`}>
+            <p>{dataset.name}</p>
+            <strong>{dataset.summary?.rows?.toLocaleString() ?? 'Unknown'} rows</strong>
+            <span>{dataset.description}</span>
+          </article>
+        ))}
+      </div>
+
+      {error && (
+        <div className="error-banner">
+          <p>{error}</p>
+        </div>
+      )}
+
+      <button onClick={handleAnalyze} disabled={loading} className="primary-button">
+        <span>{loading ? 'Analyzing candidate...' : 'Generate Analysis'}</span>
+      </button>
+    </section>
   );
 };
 

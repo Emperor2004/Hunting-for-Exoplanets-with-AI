@@ -1,42 +1,70 @@
-# Exoplanet Detection using AI/ML
+# Hunting for Exoplanets with AI
 
-This project aims to create an AI/ML model that can automatically identify exoplanets from NASA's space-based survey mission data. The model will be trained on NASA's open-source exoplanet datasets and will be able to analyze new data to accurately identify exoplanets.
+An end-to-end exoplanet candidate analysis project built around the Kepler KOI catalog, a TensorFlow classifier, and a polished React interface for interactive exploration.
 
-## Project Overview
+## What the project does
 
-Space-based exoplanet surveying missions have enabled the discovery of thousands of new planets outside our solar system. However, most of these exoplanets were identified manually. With advances in artificial intelligence and machine learning (AI/ML), we can now automate this process by training models on the vast amount of data collected by these missions.
+- Loads and preprocesses Kepler candidate data with engineered astrophysical features
+- Trains a batch-normalized TensorFlow model to score likely confirmed exoplanets
+- Exposes a FastAPI backend for health checks, dataset summaries, analysis, and prediction
+- Provides a React dashboard for running analyses and visualizing synthetic transit light curves derived from real catalog rows
 
-## Features
+## Architecture
 
-- Data preprocessing and feature engineering pipeline
-- Machine learning models for exoplanet detection
-- Model evaluation and performance metrics
-- Interactive data visualization
-- Prediction pipeline for new data
+- `src/data_processing/preprocess.py`: canonical data loading, feature engineering, scaling, and train/validation/test splitting
+- `src/models/model.py`: configurable batch-normalized CNN architecture, epoch-budgeted training, and autotuning search space
+- `src/main.py`: training entry point with stratified cross-validation and self-hypertuning
+- `src/backend/main.py`: canonical backend API used in local development
+- `frontend/`: React dashboard
 
-## Installation
+## Quick start
 
-1. Clone this repository
-2. Install the required packages:
-   ```
-   pip install -r requirements.txt
-   ```
+### Backend
 
-## Usage
+```bash
+pip install -r requirements.txt
+python -m src.run_server
+```
 
-1. Place your dataset in the `data/` directory
-2. Run the notebooks in the `notebooks/` directory for data exploration
-3. Use the scripts in `src/` for training and prediction
+The API starts on `http://localhost:8000`.
 
-## Project Structure
+### Frontend
 
-- `data/`: Contains the datasets
-- `notebooks/`: Jupyter notebooks for exploration and analysis
-- `src/`: Source code
-  - `data_processing/`: Data preprocessing scripts
-  - `models/`: ML model definitions
-  - `utils/`: Utility functions
+```bash
+cd frontend
+npm install
+npm start
+```
 
-## Dependencies
+The dashboard starts on `http://localhost:3000`.
 
-See `requirements.txt` for a complete list of dependencies.
+## Training a model
+
+```bash
+python -m src.main
+```
+
+This will:
+
+- load the Kepler KOI catalog from `data/kepler_koi.csv`
+- generate engineered numerical features
+- save train/validation/test numpy arrays into `data/`
+- run self-hypertuning over multiple candidate CNN configurations
+- evaluate candidates with stratified cross-validation
+- train the final batch-normalized CNN with a 150-epoch budget and a 100-epoch minimum before early stopping can trigger
+- save a training-history HTML report into `models/`
+- save an autotuning summary JSON into `models/`
+
+## API overview
+
+- `GET /`: service metadata
+- `GET /health`: service status and loaded assets
+- `GET /datasets`: available dataset summaries
+- `POST /analyze`: returns an analyzed candidate plus light-curve visualization data
+- `POST /predict`: scores a feature vector using the trained model
+
+## Notes
+
+- Kepler is the primary supported training dataset.
+- If the optional TESS export is missing, the API stays fully functional in Kepler-only mode.
+- The backend falls back to heuristic scoring when a trained model file is not available, which keeps the demo usable during setup.
